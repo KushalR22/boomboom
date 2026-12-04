@@ -1,0 +1,15 @@
+# Free local AWS cloud for testing the pipeline without a bill.
+# Start:  docker compose -f docker-compose.localstack.yml up -d
+# Then deploy with the samlocal wrapper (pip install aws-sam-cli-local):
+#   samlocal build && samlocal deploy --guided
+services:
+  localstack:
+    image: localstack/localstack:3
+    ports:
+      - "4566:4566"
+    environment:
+      - SERVICES=s3,dynamodb,lambda,apigateway,cloudformation,iam,sts,logs
+      - DEBUG=0
+      - LAMBDA_RUNTIME_ENVIRONMENT_TIMEOUT=60
+    volumes:
+      - "/var/run/docker.sock:/var/run/docker.sock"

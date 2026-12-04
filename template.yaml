@@ -1,0 +1,124 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  BoomBoomPaste - serverless image-conformance pipeline.
+  upload (presigned S3 PUT) -> classify + resize (S3-triggered Lambda, shared
+  engine) -> store (S3 + DynamoDB) -> result (HTTP API). No servers to manage.
+
+Globals:
+  Function:
+    Runtime: provided.al2023
+    Architectures: [arm64]
+    MemorySize: 512
+    Timeout: 30
+    Handler: bootstrap
+    Environment:
+      Variables:
+        BUCKET: !Ref ImageBucket
+        TABLE: !Ref JobsTable
+
+Resources:
+  # ---- Storage: one bucket, uploads/ and processed/ prefixes ----
+  ImageBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      CorsConfiguration:
+        CorsRules:
+          - AllowedMethods: [PUT, GET]
+            AllowedOrigins: ["*"]
+            AllowedHeaders: ["*"]
+            ExposedHeaders: [ETag]
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-temp-objects
+            Status: Enabled
+            ExpirationInDays: 1   # privacy: raw + processed images auto-delete daily
+
+  # ---- Metadata: job records ----
+  JobsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: jobId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: jobId
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: false
+
+  # ---- Stage 1: mint presigned upload URL ----
+  PresignFunction:
+    Type: AWS::Serverless::Function
+    Metadata: { BuildMethod: makefile }
+    Properties:
+      CodeUri: build/presign/
+      Policies:
+        - S3CrudPolicy: { BucketName: !Ref ImageBucket }
+        - DynamoDBCrudPolicy: { TableName: !Ref JobsTable }
+      Events:
+        Post:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /uploads
+            Method: POST
+
+  # ---- Stages 2-4: classify + resize + store, triggered by S3 ----
+  ProcessFunction:
+    Type: AWS::Serverless::Function
+    Metadata: { BuildMethod: makefile }
+    Properties:
+      CodeUri: build/process/
+      MemorySize: 1024
+      Timeout: 60
+      Policies:
+        - S3CrudPolicy: { BucketName: !Ref ImageBucket }
+        - DynamoDBCrudPolicy: { TableName: !Ref JobsTable }
+      Events:
+        Uploaded:
+          Type: S3
+          Properties:
+            Bucket: !Ref ImageBucket
+            Events: s3:ObjectCreated:*
+            Filter:
+              S3Key:
+                Rules:
+                  - Name: prefix
+                    Value: uploads/
+
+  # ---- Stage 5: read result + presigned download ----
+  ResultFunction:
+    Type: AWS::Serverless::Function
+    Metadata: { BuildMethod: makefile }
+    Properties:
+      CodeUri: build/result/
+      Policies:
+        - S3ReadPolicy: { BucketName: !Ref ImageBucket }
+        - DynamoDBReadPolicy: { TableName: !Ref JobsTable }
+      Events:
+        Get:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /results/{jobId}
+            Method: GET
+
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins: ["*"]
+        AllowMethods: [GET, POST, OPTIONS]
+        AllowHeaders: ["*"]
+
+Outputs:
+  ApiUrl:
+    Description: Base URL of the pipeline HTTP API
+    Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+  Bucket:
+    Value: !Ref ImageBucket
+  Table:
+    Value: !Ref JobsTable

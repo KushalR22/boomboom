@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>BoomBoomPaste · Serverless Image Pipeline</title>
+<style>
+  :root {
+    --bg: #0b0f1a; --panel: #121829; --panel2: #0e1424; --line: #243049;
+    --ink: #e8ecf6; --muted: #93a0bd; --accent: #6ea8ff; --accent2: #8b5cf6;
+    --ok: #37d39a; --bad: #ff6b7d;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: radial-gradient(1200px 600px at 70% -10%, #17203a 0%, var(--bg) 60%);
+         color: var(--ink); font: 15px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 32px 20px 64px; }
+  header h1 { margin: 0 0 4px; font-size: 24px; letter-spacing: .2px; }
+  header h1 b { color: var(--accent); }
+  header p { margin: 0; color: var(--muted); }
+  .pipe { display:flex; gap:8px; flex-wrap:wrap; margin:18px 0 6px; }
+  .pipe span { font-size:12px; color:var(--muted); background:var(--panel2); border:1px solid var(--line);
+               padding:4px 10px; border-radius:999px; }
+  .pipe span b { color:var(--accent2); }
+  .grid { display:grid; grid-template-columns: 1fr 1fr; gap:16px; margin-top:18px; }
+  @media (max-width:760px){ .grid{ grid-template-columns:1fr; } }
+  .card { background: var(--panel); border:1px solid var(--line); border-radius:14px; padding:18px; }
+  .drop { border:2px dashed var(--line); border-radius:12px; padding:34px 16px; text-align:center;
+          cursor:pointer; transition:.15s; color:var(--muted); }
+  .drop.hot { border-color: var(--accent); background:#111a30; color:var(--ink); }
+  .drop strong { color:var(--ink); }
+  label.lab { display:block; font-size:12px; color:var(--muted); margin:14px 0 6px; text-transform:uppercase; letter-spacing:.6px; }
+  input[type=text] { width:100%; background:var(--panel2); border:1px solid var(--line); color:var(--ink);
+                     border-radius:9px; padding:10px 12px; font:inherit; }
+  .presets { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
+  .presets button { background:var(--panel2); border:1px solid var(--line); color:var(--muted);
+                    border-radius:999px; padding:5px 11px; font-size:12px; cursor:pointer; }
+  .presets button:hover { color:var(--ink); border-color:var(--accent); }
+  .go { margin-top:16px; width:100%; background:linear-gradient(90deg,var(--accent),var(--accent2));
+        border:0; color:#fff; font-weight:600; padding:12px; border-radius:10px; cursor:pointer; font-size:15px; }
+  .go:disabled { opacity:.5; cursor:not-allowed; }
+  .hint { color:var(--muted); font-size:12px; margin-top:10px; }
+  .stage { display:flex; gap:10px; align-items:flex-start; padding:9px 0; border-bottom:1px dashed var(--line); }
+  .stage:last-child{ border-bottom:0; }
+  .dot { margin-top:3px; width:10px; height:10px; border-radius:50%; background:var(--accent); flex:0 0 auto; box-shadow:0 0 0 4px #6ea8ff22; }
+  .stage .n { font-weight:600; text-transform:capitalize; }
+  .stage .d { color:var(--muted); font-size:13px; }
+  .stage .ms { margin-left:auto; color:var(--muted); font-size:12px; white-space:nowrap; }
+  .verdict { display:flex; align-items:center; gap:10px; margin-top:4px; font-weight:600; }
+  .verdict .pill { padding:3px 10px; border-radius:999px; font-size:12px; }
+  .pass { background:#10351f; color:var(--ok); border:1px solid #1d6b43; }
+  .fail { background:#3a1620; color:var(--bad); border:1px solid #7a2436; }
+  .checks { list-style:none; margin:10px 0 0; padding:0; }
+  .checks li { display:flex; gap:8px; align-items:center; padding:5px 0; font-size:13px; }
+  .checks .tick { width:16px; text-align:center; }
+  .cls { margin-top:10px; font-size:13px; color:var(--muted); }
+  .cls b { color:var(--accent2); }
+  .preview { margin-top:12px; display:flex; gap:12px; align-items:center; }
+  .preview img { max-width:120px; max-height:120px; border-radius:8px; border:1px solid var(--line); background:#000; }
+  a.dl { color:var(--accent); font-weight:600; text-decoration:none; }
+  .muted{color:var(--muted)}
+  .empty { color:var(--muted); font-size:13px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1><b>BoomBoomPaste</b> · Serverless Image Pipeline</h1>
+    <p>Drop an image, get a file that exactly matches a portal's upload rules.</p>
+    <div class="pipe">
+      <span><b>1</b> upload</span>
+      <span><b>2</b> classify <span class="muted">→ auto-picks the rule</span></span>
+      <span><b>3</b> resize <span class="muted">(shared engine)</span></span>
+      <span><b>4</b> store</span>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <div id="drop" class="drop">
+        <strong>Drop an image here</strong><br />or click to choose a file
+        <div class="hint" id="fname"></div>
+      </div>
+
+      <label class="lab">Rule (leave blank to auto-detect)</label>
+      <input id="rule" type="text" placeholder="e.g. 200x230 20-50kb jpg" />
+      <div class="presets" id="presets"></div>
+
+      <button id="go" class="go" disabled>Run pipeline</button>
+      <div class="hint">No account. Nothing is shared. The same engine powers the desktop app and AWS Lambda.</div>
+    </div>
+
+    <div class="card">
+      <div id="status" class="empty">Waiting for an image…</div>
+      <div id="stages"></div>
+      <div id="result"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const presets = [
+  ["passport","200x230 20-50kb jpg"],
+  ["signature","140x60 10-20kb jpg"],
+  ["US passport","600x600 50-240kb jpg"],
+  ["exam","350x350 20-300kb jpg"],
+  ["avatar","512x512 <=200kb webp"],
+];
+let file = null;
+
+const dropEl = document.getElementById('drop');
+const ruleEl = document.getElementById('rule');
+const goEl = document.getElementById('go');
+const fnameEl = document.getElementById('fname');
+const presetsEl = document.getElementById('presets');
+const statusEl = document.getElementById('status');
+const stagesEl = document.getElementById('stages');
+const resultEl = document.getElementById('result');
+
+presets.forEach(([label, rule]) => {
+  const b = document.createElement('button');
+  b.textContent = label;
+  b.onclick = () => { ruleEl.value = rule; };
+  presetsEl.appendChild(b);
+});
+
+const input = document.createElement('input');
+input.type = 'file'; input.accept = 'image/*'; input.style.display = 'none';
+document.body.appendChild(input);
+dropEl.onclick = () => input.click();
+input.onchange = () => setFile(input.files[0]);
+
+['dragenter','dragover'].forEach(e => dropEl.addEventListener(e, ev => {
+  ev.preventDefault(); dropEl.classList.add('hot');
+}));
+['dragleave','drop'].forEach(e => dropEl.addEventListener(e, ev => {
+  ev.preventDefault(); dropEl.classList.remove('hot');
+}));
+dropEl.addEventListener('drop', ev => { if (ev.dataTransfer.files[0]) setFile(ev.dataTransfer.files[0]); });
+
+function setFile(f){
+  if(!f) return;
+  file = f;
+  fnameEl.textContent = f.name + "  ·  " + Math.round(f.size/1024) + " KB";
+  goEl.disabled = false;
+}
+
+goEl.onclick = async () => {
+  if(!file) return;
+  goEl.disabled = true;
+  statusEl.className = '';
+  statusEl.textContent = 'Running pipeline…';
+  stagesEl.innerHTML = ''; resultEl.innerHTML = '';
+
+  const fd = new FormData();
+  fd.append('image', file);
+  if (ruleEl.value.trim()) fd.append('rule', ruleEl.value.trim());
+
+  try {
+    const r = await fetch('/api/upload', { method:'POST', body: fd });
+    const j = await r.json();
+    render(j);
+  } catch (e) {
+    statusEl.textContent = 'Error: ' + e;
+  } finally {
+    goEl.disabled = false;
+  }
+};
+
+function render(j){
+  if (j.error){ statusEl.textContent = 'Error: ' + j.error; return; }
+  statusEl.textContent = '';
+
+  (j.stages||[]).forEach(s => {
+    const row = document.createElement('div');
+    row.className = 'stage';
+    row.innerHTML = `<div class="dot"></div><div><div class="n">${s.name}</div>
+      <div class="d">${escapeHtml(s.detail)}</div></div><div class="ms">${s.ms} ms</div>`;
+    stagesEl.appendChild(row);
+  });
+
+  let html = '';
+  if (j.class){
+    html += `<div class="cls">Auto-classified as <b>${j.class}</b>
+      (${Math.round((j.classConfidence||0)*100)}%) → rule <code>${escapeHtml(j.rule)}</code></div>`;
+  }
+  const pass = j.allPassed;
+  html += `<div class="verdict"><span class="pill ${pass?'pass':'fail'}">${pass?'ALL CHECKS PASS':'CHECK FAILED'}</span>
+    <span class="muted">${j.outputWidth}×${j.outputHeight} · ${Math.round((j.outputBytes||0)/1024*10)/10} KB · ${(j.outputFormat||'').toUpperCase()}</span></div>`;
+  html += '<ul class="checks">';
+  (j.checks||[]).forEach(c => {
+    html += `<li><span class="tick" style="color:${c.passed?'var(--ok)':'var(--bad)'}">${c.passed?'✓':'✗'}</span>
+      <span>${escapeHtml(c.label)}</span><span class="muted"> — ${escapeHtml(c.detail)}</span></li>`;
+  });
+  html += '</ul>';
+  if (j.downloadUrl){
+    html += `<div class="preview"><img src="${j.downloadUrl}" alt="result"/>
+      <a class="dl" href="${j.downloadUrl}" download>Download result ↓</a></div>`;
+  }
+  resultEl.innerHTML = html;
+}
+
+function escapeHtml(s){ return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+</script>
+</body>
+</html>
